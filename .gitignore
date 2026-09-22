@@ -13,6 +13,14 @@ cache/
 *.tar.gz
 *.zip
 
+# Operational state, not archive data — must stay out of git so the
+# "no new data -> no commit" check in archive_and_commit.bat keeps working
+# (cursor.json's timestamp changes every run).
+cursor.json
+archive_state.json
+*.log
+__pycache__/
+
 #archive files
 **/kgs-landslide-data/
 /kgs-landslide-data/*
