@@ -3,6 +3,7 @@
  * api/refresh_cache.php
  * ─────────────────────────────────────────────────────────────────────────────
  * Fetches data from Zentra Cloud 2.0 API v5 and writes JSON cache files.
+ * Designed to be run every 45 minutes via Task Scheduler, but can also be run manually.
  *
  * Invocation:
  *   CLI (Task Scheduler): php refresh_cache.php
@@ -19,9 +20,21 @@
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/zentra_v5.php';
+require_once __DIR__ . '/monitor.php';
+
+// php refresh_cache.php --test-alert   → sends one test email and exits
+if (php_sapi_name() === 'cli' && in_array('--test-alert', $argv ?? [])) {
+    $ok = mon_send_alert('[Slope monitoring] Test alert', 'If you got this, alerts are working.');
+    echo $ok ? "Sent.\n" : "Failed. See " . LOG_DIR . "\n";
+    exit($ok ? 0 : 1);
+}
 
 // CLI needs unlimited time — 24 stations x 62s = ~25 min minimum
 $is_cli = (php_sapi_name() === 'cli');
+if (!$is_cli) { http_response_code(403); exit('CLI only'); }
+if (!$is_cli && !in_array($_SERVER['REMOTE_ADDR'], ['127.0.0.1', '::1'])) {
+    http_response_code(403); exit;
+}
 set_time_limit(0);
 ini_set('memory_limit', '256M'); // whitelist filtering keeps per-station usage low
 
@@ -297,6 +310,9 @@ $results = [];
 $i       = 0;
 $total   = count($stations_to_run);
 
+$checks = [];
+mon_log("---- Run start: {$total} station(s) ----");
+
 log_progress("Starting refresh: {$total} stations to process");
 
 foreach ($stations_to_run as $station) {
@@ -306,18 +322,25 @@ foreach ($stations_to_run as $station) {
     $raw = zentra_v5_fetch_data($id);
 
     if (isset($raw['_error'])) {
-        log_progress("[{$i}/{$total}] ERROR {$id}: {$raw['_error']} (HTTP {$raw['_status']})");
+        $http   = (int)($raw['_status'] ?? 0);
+        $latest = mon_cached_latest($id);
+        [$st, $detail] = mon_classify($raw['_error'], $http, $latest);
+        $records = 0;
+        log_progress("[{$i}/{$total}] ERROR {$id}: {$raw['_error']} (HTTP {$http})");
         $results[] = [
             'station' => $id,
             'status'  => 'error',
             'message' => $raw['_error'],
-            'http'    => $raw['_status'] ?? 0,
+            'http'    => $http,
         ];
     } else {
+        $http       = 200;
         $normalized = normalize_station_data_v5($station, $raw);
         $ok         = write_station_cache($id, $normalized);
         $moisture   = $normalized['latest_moisture_pct'];
         $records    = count($normalized['history']);
+        $latest     = $normalized['latest_datetime'];
+        [$st, $detail] = $ok ? mon_classify(null, $http, $latest) : ['fail', 'cache write failed'];
         log_progress("[{$i}/{$total}] OK {$id}: {$records} records, moisture=" . ($moisture ?? 'null') . "%");
         $results[]  = [
             'station'         => $id,
@@ -327,6 +350,10 @@ foreach ($stations_to_run as $station) {
             'name'            => $normalized['name'],
         ];
     }
+
+    $checks[$id] = ['id' => $id, 'name' => $station['name'], 'status' => $st, 'detail' => $detail];
+    mon_log(sprintf('%-10s HTTP %3d  %5d records  latest %-25s  %s%s',
+        $id, $http, $records, $latest ?? '-', strtoupper($st), $detail ? "  $detail" : ''));
 
     $i++;
 
@@ -341,8 +368,11 @@ foreach ($stations_to_run as $station) {
 write_summary_cache();
 log_progress("Done. {$i}/{$total} stations processed. Summary cache written.");
 
-$log_line = date('c') . " refresh complete: {$i}/{$total} stations processed" . PHP_EOL;
-@file_put_contents(CACHE_DIR . 'refresh.log', $log_line, FILE_APPEND);
+$counts = array_count_values(array_column($checks, 'status'));
+mon_log(sprintf('---- Run end: %d OK, %d FAIL, %d STALE ----',
+    $counts['ok'] ?? 0, $counts['fail'] ?? 0, $counts['stale'] ?? 0));
+mon_process_alerts($checks);
+mon_prune_logs();
 
 $output = json_encode([
     'done'       => true,
