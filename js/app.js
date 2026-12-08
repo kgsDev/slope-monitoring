@@ -750,6 +750,7 @@ function renderAtIndex(idx) {
   activeStationId = stationId;
   document.getElementById("detail-panel").classList.add("open");
   renderMarkers(stationsData);
+  keepStationVisible(stationId);
   showPanelLoading();
   updatePagerUI();
 
@@ -805,6 +806,80 @@ function renderAtIndex(idx) {
   }
 
   document.getElementById("panel-close").addEventListener("click", closePanel);
+
+  // ─── Panel expand / collapse (wide mode for bigger plots) ──────────────────
+  // The choice is remembered per browser, so users who like the wide view keep it.
+  const EXPAND_KEY = "slopePanelExpanded";
+
+  function setPanelExpanded(expanded) {
+    const panel = document.getElementById("detail-panel");
+    const btn   = document.getElementById("panel-expand");
+    panel.classList.toggle("expanded", expanded);
+    btn.setAttribute("aria-pressed", String(expanded));
+    btn.title = expanded ? "Collapse panel" : "Expand panel";
+    btn.setAttribute("aria-label", btn.title);
+    try { localStorage.setItem(EXPAND_KEY, expanded ? "1" : "0"); } catch (e) { /* storage blocked */ }
+    if (expanded && activeStationId) keepStationVisible(activeStationId);
+  }
+
+  // ─── Keep the selected station out from under the panel ─────────────────────
+  // After the panel finishes sliding/widening, if the station's marker is
+  // covered, pan the map so the marker sits in the middle of the uncovered area.
+  function keepStationVisible(stationId) {
+    if (window.matchMedia("(max-width: 640px)").matches) return; // bottom sheet on phones
+
+    const panel = document.getElementById("detail-panel");
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      panel.removeEventListener("transitionend", onEnd);
+      if (activeStationId !== stationId) return;       // user moved on
+
+      const station = stationsData.find(st => st.station_id === stationId);
+      if (!station) return;
+
+      const mapRect     = view.container.getBoundingClientRect();
+      const visibleW    = panel.getBoundingClientRect().left - mapRect.left;
+      if (visibleW < 200) return;                      // panel covers ~everything; nothing useful to do
+
+      const pt = view.toScreen({
+        type: "point", longitude: station.lng, latitude: station.lat,
+        spatialReference: { wkid: 4326 }
+      });
+      if (!pt) return;
+
+      const MARGIN = 60;                               // ~half a marker label
+      if (pt.x >= MARGIN && pt.x <= visibleW - MARGIN) return;  // already visible
+
+      // Shift the map center by how far the marker is from the visible area's middle
+      const newCenter = view.toMap({
+        x: view.width / 2 + (pt.x - visibleW / 2),
+        y: view.height / 2
+      });
+      view.goTo({ center: newCenter }, { duration: 600, easing: "ease-in-out" })
+        .catch(() => { /* interrupted by user — fine */ });
+    };
+    const onEnd = e => { if (e.target === panel && (e.propertyName === "width" || e.propertyName === "right")) run(); };
+    panel.addEventListener("transitionend", onEnd);
+    setTimeout(run, 450);  // fallback: no transition fired (e.g. pager click while already open)
+  }
+
+  document.getElementById("panel-expand").addEventListener("click", function () {
+    setPanelExpanded(!document.getElementById("detail-panel").classList.contains("expanded"));
+  });
+
+  // Restore the last choice
+  try { if (localStorage.getItem(EXPAND_KEY) === "1") setPanelExpanded(true); } catch (e) { /* ignore */ }
+
+  // Esc: collapse wide mode first, then close the panel
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    const panel = document.getElementById("detail-panel");
+    if (!panel.classList.contains("open")) return;
+    if (panel.classList.contains("expanded")) setPanelExpanded(false);
+    else closePanel();
+  });
 
   document.querySelectorAll('.panel-tab').forEach(btn => {
     btn.addEventListener('click', function () {
@@ -1141,6 +1216,7 @@ function renderAtIndex(idx) {
       { key: "humidity",         label: "Relative Humidity (%)",         id: "chart-humidity" },
     ];
   
+    html += `<div class="chart-grid">`;
     chartTypes.forEach(ct => {
       const hasData = (data.history || []).some(row =>
         (row.sensors || []).some(s => s.type === ct.key)
@@ -1149,9 +1225,10 @@ function renderAtIndex(idx) {
       html += `
         <div class="chart-section">
           <div class="section-label">${ct.label} — 14-Day History</div>
-          <div class="chart-wrapper"><canvas id="${ct.id}"></canvas></div>
+          <div class="chart-wrapper"><div class="chart-canvas-box"><canvas id="${ct.id}"></canvas></div></div>
         </div>`;
     });
+    html += `</div>`; // close chart-grid
   
     html += `</div>`; // close padding wrapper
   
@@ -1260,7 +1337,7 @@ function renderAtIndex(idx) {
       data: { datasets },
       options: {
         responsive: true,
-        maintainAspectRatio: true,
+        maintainAspectRatio: false,   // height comes from .chart-canvas-box (grows in wide mode)
         interaction: { mode: "index", intersect: false },
         plugins: {
           legend: {
@@ -1279,7 +1356,7 @@ function renderAtIndex(idx) {
             type: "time",
             time: { unit: "day", displayFormats: { day: "MMM d" } },
             grid:  { color: "rgba(120,180,140,0.07)" },
-            ticks: { color: "#b8d4c0", font: { family: "DM Mono", size: 11 }, autoSkip: true, maxTicksLimit: 5, maxRotation: 0 }
+            ticks: { color: "#b8d4c0", font: { family: "DM Mono", size: 11 }, autoSkip: true, autoSkipPadding: 16, maxTicksLimit: 14, maxRotation: 0 }
           },
           y: {
             grid:  { color: "rgba(120,180,140,0.07)" },

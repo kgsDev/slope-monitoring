@@ -1,0 +1,268 @@
+diff --git a/css/style.css b/css/style.css
+index 36fbe6e..fc500d1 100644
+--- a/css/style.css
++++ b/css/style.css
+@@ -38,6 +38,9 @@
+   --wet-3:  #2a7a52;
+ 
+   --panel-width: 440px;
++  --panel-width-wide: clamp(720px, 60%, 1200px);
++  --chart-h: 220px;        /* plot height, normal panel */
++  --chart-h-wide: 300px;   /* plot height, expanded panel */
+   --header-h:    80px;
+   --font-body:   'DM Sans', sans-serif;
+   --font-mono:   'DM Mono', monospace;
+@@ -716,13 +719,18 @@ html, body {
+   z-index: 200;
+   display: flex;
+   flex-direction: column;
+-  transition: right 0.35s cubic-bezier(0.4, 0, 0.2, 1);
++  transition: right 0.35s cubic-bezier(0.4, 0, 0.2, 1),
++              width 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+   box-shadow: -8px 0 40px rgba(0,0,0,0.5);
+   overflow: hidden;
+ }
+ 
+ #detail-panel.open { right: 0; }
+ 
++/* Wide mode: ~60% of the map, never narrower than 720px or wider than 1200px,
++   and never wider than the map itself. Tweak --panel-width-wide in :root. */
++#detail-panel.expanded { width: min(100%, var(--panel-width-wide)); }
++
+ #panel-header {
+   padding: 18px 20px 14px;
+   border-bottom: 1px solid var(--border-bright);
+@@ -735,7 +743,7 @@ html, body {
+   font-weight: 600;
+   color: var(--text-primary);
+   margin-bottom: 3px;
+-  padding-right: 36px;
++  padding-right: 76px;   /* room for expand + close buttons */
+ }
+ 
+ #panel-header .panel-meta {
+@@ -795,10 +803,18 @@ html, body {
+   white-space: nowrap;
+ }
+ 
+-#panel-close {
++#panel-expand { right: 54px; }
++#panel-expand svg { width: 14px; height: 14px; }
++#panel-expand .icon-collapse,
++#detail-panel.expanded #panel-expand .icon-expand { display: none; }
++#detail-panel.expanded #panel-expand .icon-collapse { display: block; }
++
++#panel-close { right: 16px; }
++
++#panel-close,
++#panel-expand {
+   position: absolute;
+   top: 16px;
+-  right: 16px;
+   background: var(--bg-panel);
+   border: 1px solid var(--border-bright);
+   border-radius: 50%;
+@@ -814,13 +830,15 @@ html, body {
+   line-height: 1;
+ }
+ 
+-#panel-close:hover {
++#panel-close:hover,
++#panel-expand:hover {
+   background: var(--bg-card-hover);
+   color: var(--text-primary);
+   border-color: var(--accent-amber);
+ }
+ 
+ #panel-close:focus-visible,
++#panel-expand:focus-visible,
+ .radar-toggle:focus-visible,
+ .kgs-logo-link:focus-visible {
+   outline: 2px solid var(--accent-green);
+@@ -948,7 +966,25 @@ html, body {
+   padding: 12px;
+ }
+ 
+-.chart-wrapper canvas { max-height: 200px; }
++/* Chart.js needs a sized, position:relative box when maintainAspectRatio is false */
++.chart-canvas-box {
++  position: relative;
++  height: var(--chart-h);
++  transition: height 0.35s cubic-bezier(0.4, 0, 0.2, 1);
++}
++#detail-panel.expanded .chart-canvas-box { height: var(--chart-h-wide); }
++
++/* One column in the normal panel; two side by side once there's room */
++.chart-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
++  column-gap: 20px;
++}
++
++/* Latest-reading cards spread out instead of staying in 2 columns */
++#detail-panel.expanded .latest-grid {
++  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
++}
+ 
+ /* ─── Loading State ──────────────────────────────────────────── */
+ #panel-loading {
+@@ -1284,6 +1320,9 @@ html, body {
+     width: 100%;
+   }
+   #detail-panel.open { bottom: 0; right: 0; }
++  #detail-panel.expanded { width: 100%; }
++  #panel-expand { display: none; }  /* panel is already full width on phones */
++  #panel-header .panel-title { padding-right: 36px; }
+ 
+   /* Legend panel on mobile: full width, pinned to bottom */
+   #map-legend-panel {
+diff --git a/index.php b/index.php
+index 0970cb9..10f1c19 100644
+--- a/index.php
++++ b/index.php
+@@ -191,6 +191,14 @@ require_once __DIR__ . '/config.php';
+       <div id="panel-header" style="position:relative">
+         <div class="panel-title">Select a Station</div>
+         <div class="panel-meta"></div>
++        <button id="panel-expand" title="Expand panel" aria-label="Expand panel" aria-pressed="false">
++          <svg class="icon-expand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
++            <path d="M10 2.5h3.5V6M13.5 2.5 9 7M6 13.5H2.5V10M2.5 13.5 7 9"/>
++          </svg>
++          <svg class="icon-collapse" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
++            <path d="M13.5 6H10V2.5M10 6l4.5-4.5M2.5 10H6v3.5M6 10l-4.5 4.5"/>
++          </svg>
++        </button>
+         <button id="panel-close" title="Close">×</button>
+       </div>
+       <div id="panel-tabs">
+diff --git a/js/app.js b/js/app.js
+index 7c34c7a..106183f 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -750,6 +750,7 @@ function renderAtIndex(idx) {
+   activeStationId = stationId;
+   document.getElementById("detail-panel").classList.add("open");
+   renderMarkers(stationsData);
++  keepStationVisible(stationId);
+   showPanelLoading();
+   updatePagerUI();
+ 
+@@ -806,6 +807,80 @@ function renderAtIndex(idx) {
+ 
+   document.getElementById("panel-close").addEventListener("click", closePanel);
+ 
++  // ─── Panel expand / collapse (wide mode for bigger plots) ──────────────────
++  // The choice is remembered per browser, so users who like the wide view keep it.
++  const EXPAND_KEY = "slopePanelExpanded";
++
++  function setPanelExpanded(expanded) {
++    const panel = document.getElementById("detail-panel");
++    const btn   = document.getElementById("panel-expand");
++    panel.classList.toggle("expanded", expanded);
++    btn.setAttribute("aria-pressed", String(expanded));
++    btn.title = expanded ? "Collapse panel" : "Expand panel";
++    btn.setAttribute("aria-label", btn.title);
++    try { localStorage.setItem(EXPAND_KEY, expanded ? "1" : "0"); } catch (e) { /* storage blocked */ }
++    if (expanded && activeStationId) keepStationVisible(activeStationId);
++  }
++
++  // ─── Keep the selected station out from under the panel ─────────────────────
++  // After the panel finishes sliding/widening, if the station's marker is
++  // covered, pan the map so the marker sits in the middle of the uncovered area.
++  function keepStationVisible(stationId) {
++    if (window.matchMedia("(max-width: 640px)").matches) return; // bottom sheet on phones
++
++    const panel = document.getElementById("detail-panel");
++    let done = false;
++    const run = () => {
++      if (done) return;
++      done = true;
++      panel.removeEventListener("transitionend", onEnd);
++      if (activeStationId !== stationId) return;       // user moved on
++
++      const station = stationsData.find(st => st.station_id === stationId);
++      if (!station) return;
++
++      const mapRect     = view.container.getBoundingClientRect();
++      const visibleW    = panel.getBoundingClientRect().left - mapRect.left;
++      if (visibleW < 200) return;                      // panel covers ~everything; nothing useful to do
++
++      const pt = view.toScreen({
++        type: "point", longitude: station.lng, latitude: station.lat,
++        spatialReference: { wkid: 4326 }
++      });
++      if (!pt) return;
++
++      const MARGIN = 60;                               // ~half a marker label
++      if (pt.x >= MARGIN && pt.x <= visibleW - MARGIN) return;  // already visible
++
++      // Shift the map center by how far the marker is from the visible area's middle
++      const newCenter = view.toMap({
++        x: view.width / 2 + (pt.x - visibleW / 2),
++        y: view.height / 2
++      });
++      view.goTo({ center: newCenter }, { duration: 600, easing: "ease-in-out" })
++        .catch(() => { /* interrupted by user — fine */ });
++    };
++    const onEnd = e => { if (e.target === panel && (e.propertyName === "width" || e.propertyName === "right")) run(); };
++    panel.addEventListener("transitionend", onEnd);
++    setTimeout(run, 450);  // fallback: no transition fired (e.g. pager click while already open)
++  }
++
++  document.getElementById("panel-expand").addEventListener("click", function () {
++    setPanelExpanded(!document.getElementById("detail-panel").classList.contains("expanded"));
++  });
++
++  // Restore the last choice
++  try { if (localStorage.getItem(EXPAND_KEY) === "1") setPanelExpanded(true); } catch (e) { /* ignore */ }
++
++  // Esc: collapse wide mode first, then close the panel
++  document.addEventListener("keydown", function (e) {
++    if (e.key !== "Escape") return;
++    const panel = document.getElementById("detail-panel");
++    if (!panel.classList.contains("open")) return;
++    if (panel.classList.contains("expanded")) setPanelExpanded(false);
++    else closePanel();
++  });
++
+   document.querySelectorAll('.panel-tab').forEach(btn => {
+     btn.addEventListener('click', function () {
+       document.querySelectorAll('.panel-tab').forEach(b => b.classList.remove('active'));
+@@ -1141,6 +1216,7 @@ function renderAtIndex(idx) {
+       { key: "humidity",         label: "Relative Humidity (%)",         id: "chart-humidity" },
+     ];
+   
++    html += `<div class="chart-grid">`;
+     chartTypes.forEach(ct => {
+       const hasData = (data.history || []).some(row =>
+         (row.sensors || []).some(s => s.type === ct.key)
+@@ -1149,9 +1225,10 @@ function renderAtIndex(idx) {
+       html += `
+         <div class="chart-section">
+           <div class="section-label">${ct.label} — 14-Day History</div>
+-          <div class="chart-wrapper"><canvas id="${ct.id}"></canvas></div>
++          <div class="chart-wrapper"><div class="chart-canvas-box"><canvas id="${ct.id}"></canvas></div></div>
+         </div>`;
+     });
++    html += `</div>`; // close chart-grid
+   
+     html += `</div>`; // close padding wrapper
+   
+@@ -1260,7 +1337,7 @@ function renderAtIndex(idx) {
+       data: { datasets },
+       options: {
+         responsive: true,
+-        maintainAspectRatio: true,
++        maintainAspectRatio: false,   // height comes from .chart-canvas-box (grows in wide mode)
+         interaction: { mode: "index", intersect: false },
+         plugins: {
+           legend: {
+@@ -1279,7 +1356,7 @@ function renderAtIndex(idx) {
+             type: "time",
+             time: { unit: "day", displayFormats: { day: "MMM d" } },
+             grid:  { color: "rgba(120,180,140,0.07)" },
+-            ticks: { color: "#b8d4c0", font: { family: "DM Mono", size: 11 }, autoSkip: true, maxTicksLimit: 5, maxRotation: 0 }
++            ticks: { color: "#b8d4c0", font: { family: "DM Mono", size: 11 }, autoSkip: true, autoSkipPadding: 16, maxTicksLimit: 14, maxRotation: 0 }
+           },
+           y: {
+             grid:  { color: "rgba(120,180,140,0.07)" },

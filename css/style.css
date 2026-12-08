@@ -38,6 +38,9 @@
   --wet-3:  #2a7a52;
 
   --panel-width: 440px;
+  --panel-width-wide: clamp(720px, 75%, 1200px);
+  --chart-h: 220px;        /* plot height, normal panel */
+  --chart-h-wide: 300px;   /* plot height, expanded panel */
   --header-h:    80px;
   --font-body:   'DM Sans', sans-serif;
   --font-mono:   'DM Mono', monospace;
@@ -716,12 +719,17 @@ html, body {
   z-index: 200;
   display: flex;
   flex-direction: column;
-  transition: right 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: right 0.35s cubic-bezier(0.4, 0, 0.2, 1),
+              width 0.35s cubic-bezier(0.4, 0, 0.2, 1);
   box-shadow: -8px 0 40px rgba(0,0,0,0.5);
   overflow: hidden;
 }
 
 #detail-panel.open { right: 0; }
+
+/* Wide mode: ~60% of the map, never narrower than 720px or wider than 1200px,
+   and never wider than the map itself. Tweak --panel-width-wide in :root. */
+#detail-panel.expanded { width: min(100%, var(--panel-width-wide)); }
 
 #panel-header {
   padding: 18px 20px 14px;
@@ -735,7 +743,7 @@ html, body {
   font-weight: 600;
   color: var(--text-primary);
   margin-bottom: 3px;
-  padding-right: 36px;
+  padding-right: 76px;   /* room for expand + close buttons */
 }
 
 #panel-header .panel-meta {
@@ -795,10 +803,18 @@ html, body {
   white-space: nowrap;
 }
 
-#panel-close {
+#panel-expand { right: 54px; }
+#panel-expand svg { width: 14px; height: 14px; }
+#panel-expand .icon-collapse,
+#detail-panel.expanded #panel-expand .icon-expand { display: none; }
+#detail-panel.expanded #panel-expand .icon-collapse { display: block; }
+
+#panel-close { right: 16px; }
+
+#panel-close,
+#panel-expand {
   position: absolute;
   top: 16px;
-  right: 16px;
   background: var(--bg-panel);
   border: 1px solid var(--border-bright);
   border-radius: 50%;
@@ -814,13 +830,15 @@ html, body {
   line-height: 1;
 }
 
-#panel-close:hover {
+#panel-close:hover,
+#panel-expand:hover {
   background: var(--bg-card-hover);
   color: var(--text-primary);
   border-color: var(--accent-amber);
 }
 
 #panel-close:focus-visible,
+#panel-expand:focus-visible,
 .radar-toggle:focus-visible,
 .kgs-logo-link:focus-visible {
   outline: 2px solid var(--accent-green);
@@ -948,7 +966,25 @@ html, body {
   padding: 12px;
 }
 
-.chart-wrapper canvas { max-height: 200px; }
+/* Chart.js needs a sized, position:relative box when maintainAspectRatio is false */
+.chart-canvas-box {
+  position: relative;
+  height: var(--chart-h);
+  transition: height 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+#detail-panel.expanded .chart-canvas-box { height: var(--chart-h-wide); }
+
+/* One column in the normal panel; two side by side once there's room */
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  column-gap: 20px;
+}
+
+/* Latest-reading cards spread out instead of staying in 2 columns */
+#detail-panel.expanded .latest-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
 
 /* ─── Loading State ──────────────────────────────────────────── */
 #panel-loading {
@@ -1284,6 +1320,9 @@ html, body {
     width: 100%;
   }
   #detail-panel.open { bottom: 0; right: 0; }
+  #detail-panel.expanded { width: 100%; }
+  #panel-expand { display: none; }  /* panel is already full width on phones */
+  #panel-header .panel-title { padding-right: 36px; }
 
   /* Legend panel on mobile: full width, pinned to bottom */
   #map-legend-panel {

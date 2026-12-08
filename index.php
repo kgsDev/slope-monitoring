@@ -191,6 +191,14 @@ require_once __DIR__ . '/config.php';
       <div id="panel-header" style="position:relative">
         <div class="panel-title">Select a Station</div>
         <div class="panel-meta"></div>
+        <button id="panel-expand" title="Expand panel" aria-label="Expand panel" aria-pressed="false">
+          <svg class="icon-expand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 2.5h3.5V6M13.5 2.5 9 7M6 13.5H2.5V10M2.5 13.5 7 9"/>
+          </svg>
+          <svg class="icon-collapse" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.5 6H10V2.5M10 6l4.5-4.5M2.5 10H6v3.5M6 10l-4.5 4.5"/>
+          </svg>
+        </button>
         <button id="panel-close" title="Close">×</button>
       </div>
       <div id="panel-tabs">
